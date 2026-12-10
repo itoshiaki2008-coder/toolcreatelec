@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>ゴールド5分足 パーフェクトオーダー順張り</title>
+<meta name="claude:search" content="ゴールド（金）の5分足ローソクを過去50本表示し、MA7・MA21・MA50のパーフェクトオーダーで順張りエントリーする自動売買シミュレーター。シグナルは矢印で表示。0.01lot、口座10万円。価格は乱数で生成した疑似相場。FXのバックテスト風の観賞ゲーム。">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{color-scheme:dark;--bg:#0d0f12;--fg:#e9ecf1;--mut:#8791a3;--line:rgba(233,236,241,.12);--up:#3ccf9f;--dn:#ef5b6b;--gold:#e8c45a;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--fg);font-family:"Hiragino Sans","Yu Gothic",system-ui,sans-serif}
+body{display:flex;flex-direction:column;font-variant-numeric:tabular-nums}
+#top{display:flex;flex-wrap:wrap;gap:8px 20px;align-items:flex-end;padding:10px 14px;border-bottom:1px solid var(--line)}
+.c small{display:block;color:var(--mut);font-size:11px}
+.c b{font-size:clamp(15px,2.4vw,21px);font-weight:600}
+#ctl{margin-left:auto;display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end}
+#ctl label{font-size:11px;color:var(--mut);display:flex;flex-direction:column;gap:2px}
+#ctl input{width:58px;padding:4px 6px;border:1px solid var(--line);border-radius:6px;background:transparent;color:var(--fg);font:inherit;font-size:13px;text-align:right}
+#ctl button{padding:6px 12px;border:1px solid var(--line);border-radius:6px;background:transparent;color:var(--fg);font:inherit;font-size:12px;cursor:pointer}
+#ctl button:hover{background:rgba(255,255,255,.07)}
+#ctl :focus-visible{outline:2px solid var(--gold);outline-offset:1px}
+#wrap{flex:1;min-height:0;position:relative}
+canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+#log{display:flex;gap:8px;align-items:center;overflow-x:auto;white-space:nowrap;padding:8px 14px;border-top:1px solid var(--line);font-size:12px;color:var(--mut)}
+#log span.t{padding:2px 8px;border:1px solid var(--line);border-radius:10px}
+</style>
+</head>
+<body>
+<div id="top">
+  <div class="c"><small>残高</small><b id="bal"></b></div>
+  <div class="c"><small>有効証拠金</small><b id="eq"></b></div>
+  <div class="c"><small>含み損益</small><b id="fl"></b></div>
+  <div class="c"><small>確定損益</small><b id="tot"></b></div>
+  <div class="c"><small>勝ち-負け</small><b id="wl"></b></div>
+  <div class="c"><small>ポジション 0.01lot</small><b id="ps"></b></div>
+  <div id="ctl">
+    <label>秒/本<input id="bs" type="number" min="0.2" step="0.5" value="2"></label>
+    <label>スプレッド$<input id="sp" type="number" min="0" step="0.1" value="0.3"></label>
+    <label>USDJPY<input id="fx" type="number" min="50" step="1" value="150"></label>
+    <button id="pause">一時停止</button><button id="reset">最初から</button>
+  </div>
+</div>
+<div id="wrap"><canvas id="c"></canvas></div>
+<div id="log"></div>
+<script>
+const cv=document.getElementById('c'),ctx=cv.getContext('2d'),$=id=>document.getElementById(id);
+const START=100000,N=50,CL={7:'#ffd45e',21:'#5ec8ff',50:'#c58bff'};
+let bars,cl,cur,price,mu,vol,tn,base,markers,pos,pBull,pBear,bal,win,lose,tot,logs,lastLog=-1,acc=0,paused=false,ylo=0,yhi=0,W=300,H=300,dpr=1;
+const cfg={bs:2,sp:.3,fx:150};
+function readCfg(){cfg.bs=Math.max(.2,+$('bs').value||2);cfg.sp=Math.max(0,+$('sp').value||0);cfg.fx=+$('fx').value||150}
+function randn(){let u=0;while(!u)u=Math.random();return Math.sqrt(-2*Math.log(u))*Math.cos(6.2832*Math.random())}
+function regime(){mu=Math.random()<.3?0:(Math.random()<.5?-1:1)*(.03+Math.random()*.09);vol=.22+Math.random()*.25}
+function ma(k,i){let s=0;for(let j=i-k+1;j<=i;j++)s+=cl[j];return s/k}
+function open(side,i){const bid=bars[i].c;pos={side,entry:side=='L'?bid+cfg.sp:bid};markers.push({k:base+i,t:side,p:bid})}
+function close(i){
+  const bid=bars[i].c,ex=pos.side=='L'?bid:bid+cfg.sp,usd=pos.side=='L'?ex-pos.entry:pos.entry-ex,jpy=usd*cfg.fx;
+  bal+=jpy;tot+=jpy;jpy>=0?win++:lose++;logs.push({s:pos.side,jpy});markers.push({k:base+i,t:'X',p:bid,pl:jpy});pos=null;
+}
+function evaluate(i){
+  if(i<51)return;
+  const a=ma(7,i),b=ma(21,i),c=ma(50,i),pa=ma(7,i-1),pb=ma(21,i-1),pc=ma(50,i-1);
+  const upOk=a>b&&b>c,dnOk=a<b&&b<c,bull=upOk&&a>pa&&b>pb&&c>pc,bear=dnOk&&a<pa&&b<pb&&c<pc;
+  if(pos){if((pos.side=='L'&&!upOk)||(pos.side=='S'&&!dnOk))close(i)}
+  else if(bull&&!pBull)open('L',i);else if(bear&&!pBear)open('S',i);
+  pBull=bull;pBear=bear;
+}
+function tick(){
+  if(Math.random()<.002)regime();
+  price=Math.max(100,price+mu+vol*randn());
+  cur.c=price;if(price>cur.h)cur.h=price;if(price<cur.l)cur.l=price;cl[cl.length-1]=price;
+  if(++tn>=20){
+    bars.push(cur);evaluate(bars.length-1);
+    cur={o:price,h:price,l:price,c:price};cl.push(price);tn=0;
+    if(bars.length>1400){bars.splice(0,200);cl.splice(0,200);base+=200;markers=markers.filter(m=>m.k>=base)}
+  }
+}
+function init(){
+  readCfg();base=0;bars=[];cl=[];price=3800+Math.random()*200;regime();tn=0;
+  cur={o:price,h:price,l:price,c:price};cl.push(price);markers=[];pos=null;pBull=pBear=false;logs=[];bal=START;win=lose=tot=0;
+  while(bars.length<260)tick();
+  pos=null;logs=[];bal=START;win=lose=tot=0;lastLog=-1;ylo=yhi=0;
+}
+function resize(){dpr=Math.min(devicePixelRatio||1,2);const r=$('wrap').getBoundingClientRect();W=r.width;H=r.height;cv.width=W*dpr;cv.height=H*dpr;ctx.setTransform(dpr,0,0,dpr,0,0)}
+const yen=(v,s)=>(s?(v<0?'−':'+'):'')+'¥'+Math.abs(Math.round(v)).toLocaleString('ja-JP');
+function arrow(x,y,up,col,txt){
+  const d=up?1:-1;ctx.fillStyle=col;ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x-6,y+9*d);ctx.lineTo(x+6,y+9*d);ctx.closePath();ctx.fill();
+  ctx.fillRect(x-2,up?y+9:y-19,4,10);ctx.font='bold 10px sans-serif';ctx.textAlign='center';ctx.textBaseline=up?'top':'bottom';ctx.fillText(txt,x,y+d*21);
+}
+function draw(){
+  const total=bars.length+1,n0=total-N,L=10,Rr=62,T=30,B=24,pw=W-L-Rr,ph=H-T-B,sw=pw/N;
+  const M={7:[],21:[],50:[]};let lo=1e9,hi=-1e9;
+  for(let j=0;j<N;j++){const k=n0+j,b=k<bars.length?bars[k]:cur;lo=Math.min(lo,b.l);hi=Math.max(hi,b.h);
+    for(const p of [7,21,50]){const v=ma(p,k);M[p][j]=v;lo=Math.min(lo,v);hi=Math.max(hi,v)}}
+  if(!ylo){ylo=lo;yhi=hi}else{ylo+=(lo-ylo)*.12;yhi+=(hi-yhi)*.12}
+  const rg=yhi-ylo,Y0=ylo-rg*.08,Y1=yhi+rg*.08,yp=p=>T+ph*(1-(p-Y0)/(Y1-Y0)),xp=j=>L+sw*(j+.5);
+  ctx.fillStyle='#0d0f12';ctx.fillRect(0,0,W,H);
+  const raw=(Y1-Y0)/5,mag=Math.pow(10,Math.floor(Math.log10(raw))),step=[1,2,5,10].map(x=>x*mag).find(s=>s>=raw);
+  ctx.font='11px sans-serif';ctx.textAlign='left';ctx.textBaseline='middle';ctx.lineWidth=1;
+  for(let p=Math.ceil(Y0/step)*step;p<Y1;p+=step){const y=yp(p);ctx.strokeStyle='rgba(233,236,241,.07)';ctx.beginPath();ctx.moveTo(L,y);ctx.lineTo(W-Rr,y);ctx.stroke();ctx.fillStyle='#8791a3';ctx.fillText(p.toFixed(step<1?1:0),W-Rr+6,y)}
+  ctx.textAlign='center';ctx.textBaseline='top';
+  for(let j=0;j<N;j++){if((base+n0+j)%10)continue;const m=(540+(base+n0+j)*5)%1440;ctx.fillStyle='#8791a3';ctx.fillText(String(m/60|0).padStart(2,'0')+':'+String(m%60).padStart(2,'0'),xp(j),H-B+6)}
+  const bw=Math.max(2,sw*.62);
+  for(let j=0;j<N;j++){const k=n0+j,b=k<bars.length?bars[k]:cur,x=xp(j),up=b.c>=b.o;
+    ctx.strokeStyle=ctx.fillStyle=up?'#3ccf9f':'#ef5b6b';ctx.beginPath();ctx.moveTo(x,yp(b.h));ctx.lineTo(x,yp(b.l));ctx.stroke();
+    const y1=yp(Math.max(b.o,b.c)),y2=yp(Math.min(b.o,b.c));ctx.fillRect(x-bw/2,y1,bw,Math.max(1,y2-y1))}
+  for(const p of [7,21,50]){ctx.strokeStyle=CL[p];ctx.lineWidth=1.6;ctx.beginPath();for(let j=0;j<N;j++){j?ctx.lineTo(xp(j),yp(M[p][j])):ctx.moveTo(xp(j),yp(M[p][j]))}ctx.stroke()}
+  ctx.lineWidth=1;
+  for(const m of markers){const k=m.k-base,j=k-n0;if(j<0||j>=N)continue;const b=bars[k],x=xp(j);
+    if(m.t=='L')arrow(x,yp(b.l)+6,true,'#3ccf9f','買い');
+    else if(m.t=='S')arrow(x,yp(b.h)-6,false,'#ef5b6b','売り');
+    else{const y=yp(m.p),c=m.pl>=0?'#e8c45a':'#8791a3';ctx.fillStyle=c;ctx.beginPath();ctx.moveTo(x,y-5);ctx.lineTo(x+5,y);ctx.lineTo(x,y+5);ctx.lineTo(x-5,y);ctx.closePath();ctx.fill();
+      ctx.font='10px sans-serif';ctx.textAlign='center';ctx.textBaseline='bottom';ctx.fillText(yen(m.pl,1),x,y-8)}}
+  if(pos){const y=yp(pos.entry);ctx.setLineDash([5,4]);ctx.strokeStyle='#e8c45a';ctx.beginPath();ctx.moveTo(L,y);ctx.lineTo(W-Rr,y);ctx.stroke();ctx.setLineDash([]);
+    ctx.fillStyle='#e8c45a';ctx.font='10px sans-serif';ctx.textAlign='left';ctx.textBaseline='bottom';ctx.fillText('建値 '+pos.entry.toFixed(2),L+4,y-2)}
+  const yc=yp(price);ctx.setLineDash([2,3]);ctx.strokeStyle='rgba(233,236,241,.5)';ctx.beginPath();ctx.moveTo(L,yc);ctx.lineTo(W-Rr,yc);ctx.stroke();ctx.setLineDash([]);
+  ctx.fillStyle='#e9ecf1';ctx.fillRect(W-Rr,yc-9,Rr-2,18);ctx.fillStyle='#0d0f12';ctx.font='bold 11px sans-serif';ctx.textAlign='left';ctx.textBaseline='middle';ctx.fillText(price.toFixed(2),W-Rr+5,yc);
+  let x=L+4;ctx.font='bold 12px sans-serif';ctx.textBaseline='middle';
+  for(const p of [7,21,50]){ctx.fillStyle=CL[p];ctx.fillText('MA'+p,x,14);x+=46}
+  const a=M[7][N-1],b=M[21][N-1],c=M[50][N-1],st=a>b&&b>c?['買いのオーダー','#3ccf9f']:a<b&&b<c?['売りのオーダー','#ef5b6b']:['オーダー崩れ','#8791a3'];
+  ctx.fillStyle=st[1];ctx.fillText(st[0]+'　XAUUSD 5分足（疑似相場）',x+8,14);
+  const fl=pos?(pos.side=='L'?price-pos.entry:pos.entry-(price+cfg.sp))*cfg.fx:0;
+  $('bal').textContent=yen(bal);$('eq').textContent=yen(bal+fl);
+  $('fl').textContent=yen(fl,1);$('fl').style.color=fl>0?'var(--up)':fl<0?'var(--dn)':'';
+  $('tot').textContent=yen(tot,1);$('tot').style.color=tot>0?'var(--up)':tot<0?'var(--dn)':'';
+  $('wl').textContent=win+' - '+lose+(win+lose?'（'+Math.round(win/(win+lose)*100)+'%）':'');
+  $('ps').textContent=pos?(pos.side=='L'?'買い @':'売り @')+pos.entry.toFixed(2):'なし';
+  if(lastLog!==logs.length){lastLog=logs.length;
+    $('log').innerHTML='<span>価格は乱数の疑似相場です。1回目の決済までは直近の約定が並びます →</span>'+logs.slice(-8).reverse().map(t=>'<span class="t" style="color:'+(t.jpy>=0?'var(--up)':'var(--dn)')+'">'+(t.s=='L'?'買':'売')+' '+yen(t.jpy,1)+'</span>').join('')}
+}
+let last=performance.now();
+function loop(t){
+  const dt=Math.min(.1,(t-last)/1000);last=t;
+  if(!paused){acc+=dt;const ti=cfg.bs/20;let g=0;while(acc>=ti&&g++<200){tick();acc-=ti}}
+  draw();requestAnimationFrame(loop);
+}
+['bs','sp','fx'].forEach(id=>$(id).addEventListener('input',readCfg));
+$('pause').onclick=()=>{paused=!paused;$('pause').textContent=paused?'再開':'一時停止'};
+$('reset').onclick=init;
+addEventListener('resize',resize);
+resize();init();requestAnimationFrame(loop);
+</script>
+</body>
+</html>
