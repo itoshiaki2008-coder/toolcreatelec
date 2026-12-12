@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>金×USDJPY 3Dパーフェクトオーダー順張り</title>
+<meta name="claude:search" content="ゴールド（金）の5分足を垂直面、USDJPYの5分足を床に水平に置き、2つのローソク足を1本の立体ローソクに融合して見せる3Dチャート。MA7・MA21・MA50は半透明の3D帯で表示し、両銘柄のパーフェクトオーダーで順張りエントリーする疑似相場シミュレーター。ドラッグで視点を回転、ホイールでズーム。")">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{color-scheme:dark;--bg:#0d0f12;--fg:#e9ecf1;--mut:#8791a3;--line:rgba(233,236,241,.12);--up:#3ccf9f;--dn:#ef5b6b;--gold:#e8c45a;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--fg);font-family:"Hiragino Sans","Yu Gothic",system-ui,sans-serif}
+body{display:flex;flex-direction:column;font-variant-numeric:tabular-nums}
+#top{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:flex-end;padding:10px 14px;border-bottom:1px solid var(--line)}
+.c small{display:block;color:var(--mut);font-size:11px}
+.c b{font-size:clamp(14px,2.2vw,20px);font-weight:600}
+#ctl{margin-left:auto;display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end}
+#ctl label{font-size:11px;color:var(--mut);display:flex;flex-direction:column;gap:2px}
+#ctl input{width:62px;padding:4px 6px;border:1px solid var(--line);border-radius:6px;background:transparent;color:var(--fg);font:inherit;font-size:13px;text-align:right}
+#ctl button{padding:6px 11px;border:1px solid var(--line);border-radius:6px;background:transparent;color:var(--fg);font:inherit;font-size:12px;cursor:pointer}
+#ctl button:hover{background:rgba(255,255,255,.07)}
+#ctl :focus-visible{outline:2px solid var(--gold);outline-offset:1px}
+#wrap{flex:1;min-height:0;position:relative}
+canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+canvas:active{cursor:grabbing}
+#log{display:flex;gap:8px;align-items:center;overflow-x:auto;white-space:nowrap;padding:8px 14px;border-top:1px solid var(--line);font-size:12px;color:var(--mut)}
+#log span.t{padding:2px 8px;border:1px solid var(--line);border-radius:10px}
+</style>
+</head>
+<body>
+<div id="top">
+  <div class="c"><small>残高</small><b id="bal"></b></div>
+  <div class="c"><small>有効証拠金</small><b id="eq"></b></div>
+  <div class="c"><small>含み損益</small><b id="fl"></b></div>
+  <div class="c"><small>確定損益</small><b id="tot"></b></div>
+  <div class="c"><small>勝ち-負け</small><b id="wl"></b></div>
+  <div class="c"><small>ポジション（各0.01lot）</small><b id="ps" style="font-size:13px"></b></div>
+  <div id="ctl">
+    <label>秒/本<input id="bs" type="number" min="0.2" step="0.5" value="2"></label>
+    <label>金スプレッド$<input id="spg" type="number" min="0" step="0.1" value="0.3"></label>
+    <label>USD スプレッド円<input id="spj" type="number" min="0" step="0.001" value="0.004"></label>
+    <button id="pause">一時停止</button><button id="reset">最初から</button><button id="view">視点リセット</button>
+  </div>
+</div>
+<div id="wrap"><canvas id="c"></canvas></div>
+<div id="log"></div>
+<script>
+const $=id=>document.getElementById(id),cv=$('c'),ctx=cv.getContext('2d');
+const START=100000,N=50,CL={7:'#ffd45e',21:'#5ec8ff',50:'#c58bff'},ZH=.8,YH=1.2,XH=1.2,BW=.016;
+let G,U,tn,base,bal,win,lose,tot,logs,lastLog=-1,acc=0,paused=false,W=300,H=300,dpr=1,yaw=-.6,pitch=.42,zoom=1,drag=null,sc=null,IT=[];
+const cfg={bs:2,spg:.3,spj:.004};
+function readCfg(){cfg.bs=Math.max(.2,+$('bs').value||2);cfg.spg=Math.max(0,+$('spg').value||0);cfg.spj=Math.max(0,+$('spj').value||0)}
+function randn(){let u=0;while(!u)u=Math.random();return Math.sqrt(-2*Math.log(u))*Math.cos(6.2832*Math.random())}
+function mk(nm,p0,k){return{nm,k,price:p0,bars:[],cl:[p0],cur:{o:p0,h:p0,l:p0,c:p0},mu:0,vol:0,pos:null,pBull:false,pBear:false,mk:[]}}
+function reg(i){i.mu=Math.random()<.3?0:(Math.random()<.5?-1:1)*(.03+Math.random()*.09)*i.k;i.vol=(.22+Math.random()*.25)*i.k}
+const sp=i=>i===G?cfg.spg:cfg.spj,val=(i,d)=>i===G?d*U.price:d*1000;
+function ma(i,k,j){let s=0;for(let q=j-k+1;q<=j;q++)s+=i.cl[q];return s/k}
+function open(i,side,idx){const bid=i.bars[idx].c;i.pos={side,entry:side=='L'?bid+sp(i):bid};i.mk.push({k:base+idx,t:side,p:bid})}
+function close(i,idx){
+  const bid=i.bars[idx].c,ex=i.pos.side=='L'?bid:bid+sp(i),d=i.pos.side=='L'?ex-i.pos.entry:i.pos.entry-ex,jpy=val(i,d);
+  bal+=jpy;tot+=jpy;jpy>=0?win++:lose++;logs.push({n:i.nm,s:i.pos.side,jpy});i.mk.push({k:base+idx,t:'X',p:bid,pl:jpy});i.pos=null;
+}
+function evalI(i,idx){
+  if(idx<51)return;
+  const a=ma(i,7,idx),b=ma(i,21,idx),c=ma(i,50,idx),pa=ma(i,7,idx-1),pb=ma(i,21,idx-1),pc=ma(i,50,idx-1);
+  const upOk=a>b&&b>c,dnOk=a<b&&b<c,bull=upOk&&a>pa&&b>pb&&c>pc,bear=dnOk&&a<pa&&b<pb&&c<pc;
+  if(i.pos){if((i.pos.side=='L'&&!upOk)||(i.pos.side=='S'&&!dnOk))close(i,idx)}
+  else if(bull&&!i.pBull)open(i,'L',idx);else if(bear&&!i.pBear)open(i,'S',idx);
+  i.pBull=bull;i.pBear=bear;
+}
+function tickAll(){
+  for(const i of[G,U]){
+    if(Math.random()<.002)reg(i);
+    i.price=Math.max(i.k*50,i.price+i.mu+i.vol*randn());
+    const c=i.cur;c.c=i.price;if(i.price>c.h)c.h=i.price;if(i.price<c.l)c.l=i.price;i.cl[i.cl.length-1]=i.price;
+  }
+  if(++tn>=20){
+    for(const i of[G,U]){i.bars.push(i.cur);evalI(i,i.bars.length-1);i.cur={o:i.price,h:i.price,l:i.price,c:i.price};i.cl.push(i.price)}
+    tn=0;
+    if(G.bars.length>1400){for(const i of[G,U]){i.bars.splice(0,200);i.cl.splice(0,200)}base+=200;for(const i of[G,U])i.mk=i.mk.filter(m=>m.k>=base)}
+  }
+}
+function init(){
+  readCfg();base=0;tn=0;G=mk('金',3800+Math.random()*200,1);U=mk('USD',148+Math.random()*6,.04);reg(G);reg(U);
+  bal=START;win=lose=tot=0;logs=[];
+  while(G.bars.length<260)tickAll();
+  G.pos=U.pos=null;bal=START;win=lose=tot=0;logs=[];lastLog=-1;sc=null;
+}
+function resize(){dpr=Math.min(devicePixelRatio||1,2);const r=$('wrap').getBoundingClientRect();W=r.width;H=r.height;cv.width=W*dpr;cv.height=H*dpr;ctx.setTransform(dpr,0,0,dpr,0,0)}
+function proj(p){
+  const cy=Math.cos(yaw),sy=Math.sin(yaw),cp=Math.cos(pitch),sp_=Math.sin(pitch),y=p[1]-.6;
+  const x1=p[0]*cy+p[2]*sy,z1=-p[0]*sy+p[2]*cy,y2=y*cp-z1*sp_,z2=y*sp_+z1*cp,s=5/(5-z2),S=Math.min(W/2.5,H/1.9)*zoom;
+  return[W/2+x1*S*s,H/2+30-y2*S*s,z2];
+}
+function poly(pts,f,s,w){const q=pts.map(proj);const it={t:0,q,f,s,w:w||1,d:q.reduce((a,b)=>a+b[2],0)/q.length};IT.push(it);return it}
+function line(a,b,s,w){const q=[proj(a),proj(b)];const it={t:1,q,s,w:w||1,d:(q[0][2]+q[1][2])/2};IT.push(it);return it}
+function rgba(c,k,a){return'rgba('+(c[0]*k|0)+','+(c[1]*k|0)+','+(c[2]*k|0)+','+a+')'}
+function box(x0,x1,y0,y1,z0,z1,c,edge){
+  const v=[[x0,y0,z0],[x1,y0,z0],[x1,y1,z0],[x0,y1,z0],[x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1]];
+  for(const f of[[0,1,2,3,.78],[4,5,6,7,.78],[0,1,5,4,.55],[3,2,6,7,1],[0,3,7,4,.68],[1,2,6,5,.68]])poly(f.slice(0,4).map(i=>v[i]),rgba(c,f[4],.86),edge,1.2);
+}
+function nice(a,b,n){const raw=(b-a)/n,m=Math.pow(10,Math.floor(Math.log10(raw))),s=[1,2,5,10].map(x=>x*m).find(x=>x>=raw),t=[];for(let v=Math.ceil(a/s)*s;v<=b;v+=s)t.push(v);return t}
+const yen=(v,s)=>(s?(v<0?'−':'+'):'')+'¥'+Math.abs(Math.round(v)).toLocaleString('ja-JP');
+function arrow(x,y,up,col,txt){
+  const d=up?1:-1;ctx.fillStyle=col;ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x-6,y+9*d);ctx.lineTo(x+6,y+9*d);ctx.closePath();ctx.fill();
+  ctx.fillRect(x-2,up?y+9:y-19,4,10);ctx.font='bold 10px sans-serif';ctx.textAlign='center';ctx.textBaseline=up?'top':'bottom';ctx.fillText(txt,x,y+d*21);
+}
+function draw(){
+  const total=G.bars.length+1,n0=total-N,pk=[7,21,50],get=(i,k)=>k<i.bars.length?i.bars[k]:i.cur;
+  const MG={7:[],21:[],50:[]},MU={7:[],21:[],50:[]};let glo=1e9,ghi=-1e9,ulo=1e9,uhi=-1e9;
+  for(let j=0;j<N;j++){const k=n0+j,a=get(G,k),b=get(U,k);glo=Math.min(glo,a.l);ghi=Math.max(ghi,a.h);ulo=Math.min(ulo,b.l);uhi=Math.max(uhi,b.h);
+    for(const p of pk){const x=ma(G,p,k),y=ma(U,p,k);MG[p][j]=x;MU[p][j]=y;glo=Math.min(glo,x);ghi=Math.max(ghi,x);ulo=Math.min(ulo,y);uhi=Math.max(uhi,y)}}
+  if(!sc)sc={glo,ghi,ulo,uhi};else{sc.glo+=(glo-sc.glo)*.12;sc.ghi+=(ghi-sc.ghi)*.12;sc.ulo+=(ulo-sc.ulo)*.12;sc.uhi+=(uhi-sc.uhi)*.12}
+  const gr=sc.ghi-sc.glo||1,ur=sc.uhi-sc.ulo||1,G0=sc.glo-gr*.06,G1=sc.ghi+gr*.06,U0=sc.ulo-ur*.06,U1=sc.uhi+ur*.06;
+  const gy=p=>YH*(p-G0)/(G1-G0),uz=p=>ZH-2*ZH*(p-U0)/(U1-U0),xp=j=>-XH+2*XH*(j+.5)/N;
+  IT=[];const texts=[];
+  let it=poly([[-XH,0,-ZH],[XH,0,-ZH],[XH,0,ZH],[-XH,0,ZH]],'rgba(120,170,255,.05)','rgba(233,236,241,.22)');it.d=-50;
+  it=poly([[-XH,0,-ZH],[XH,0,-ZH],[XH,YH,-ZH],[-XH,YH,-ZH]],'rgba(255,220,120,.045)','rgba(233,236,241,.22)');it.d=-50;
+  for(const v of nice(G0,G1,5)){const y=gy(v);it=line([-XH,y,-ZH],[XH,y,-ZH],'rgba(233,236,241,.10)');it.d=-49;const q=proj([-XH,y,-ZH]);texts.push([q[0]-6,q[1],v.toFixed(v<100?2:0),'#e8c45a','right'])}
+  for(const v of nice(U1>U0?U0:U1,U1,5)){const z=uz(v);it=line([-XH,0,z],[XH,0,z],'rgba(233,236,241,.10)');it.d=-49;const q=proj([XH,0,z]);texts.push([q[0]+6,q[1],v.toFixed(2),'#5ec8ff','left'])}
+  for(let j=0;j<N;j+=10){const m=(540+(base+n0+j)*5)%1440,q=proj([xp(j),0,ZH+.06]);texts.push([q[0],q[1]+10,String(m/60|0).padStart(2,'0')+':'+String(m%60).padStart(2,'0'),'#8791a3','center'])}
+  for(let j=0;j<N;j++){
+    const k=n0+j,a=get(G,k),b=get(U,k),x=xp(j),gu=a.c>=a.o,uu=b.c>=b.o;
+    const gc=gu?[60,207,159]:[239,91,107],uc=uu?[94,200,255]:[255,160,64];
+    const y0=gy(Math.min(a.o,a.c)),y1=Math.max(gy(Math.max(a.o,a.c)),y0+.004),zA=uz(b.o),zB=uz(b.c),z0=Math.min(zA,zB),z1=Math.max(zA,zB,z0+.006),zc=(z0+z1)/2,ym=(y0+y1)/2;
+    poly([[x-BW,.002,z0],[x+BW,.002,z0],[x+BW,.002,z1],[x-BW,.002,z1]],rgba(uc,1,.55),null);
+    line([x,.002,uz(b.l)],[x,.002,uz(b.h)],rgba(uc,1,.6),1);
+    poly([[x-BW,y0,-ZH+.002],[x+BW,y0,-ZH+.002],[x+BW,y1,-ZH+.002],[x-BW,y1,-ZH+.002]],rgba(gc,1,.55),null);
+    line([x,gy(a.l),-ZH+.002],[x,gy(a.h),-ZH+.002],rgba(gc,1,.6),1);
+    box(x-BW,x+BW,y0,y1,z0,z1,gc,rgba(uc,1,.95));
+    line([x,gy(a.l),zc],[x,gy(a.h),zc],rgba(gc,1,1),1.5);
+    line([x,ym,uz(b.l)],[x,ym,uz(b.h)],rgba(uc,1,1),1.5);
+  }
+  for(const p of pk){
+    const col=CL[p],rgb=[parseInt(col.slice(1,3),16),parseInt(col.slice(3,5),16),parseInt(col.slice(5,7),16)];
+    let w=line([xp(0),gy(MG[p][0]),-ZH+.003],[xp(0),gy(MG[p][0]),-ZH+.003],col,0);
+    for(let j=0;j<N-1;j++){
+      const x0=xp(j),x1=xp(j+1),ya=gy(MG[p][j]),yb=gy(MG[p][j+1]),za=uz(MU[p][j]),zb=uz(MU[p][j+1]),hy=.015,hz=.03;
+      const c0=[[x0,ya-hy,za-hz],[x0,ya-hy,za+hz],[x0,ya+hy,za+hz],[x0,ya+hy,za-hz]],c1=[[x1,yb-hy,zb-hz],[x1,yb-hy,zb+hz],[x1,yb+hy,zb+hz],[x1,yb+hy,zb-hz]];
+      for(let e=0;e<4;e++)poly([c0[e],c0[(e+1)%4],c1[(e+1)%4],c1[e]],rgba(rgb,.5+.12*e,.34),rgba(rgb,1,.28),.6);
+      line([x0,ya,-ZH+.003],[x1,yb,-ZH+.003],rgba(rgb,1,.8),1.2);
+      line([x0,.003,za],[x1,.003,zb],rgba(rgb,1,.8),1.2);
+    }
+  }
+  IT=IT.filter(o=>!(o.t===1&&o.w===0));
+  IT.sort((a,b)=>a.d-b.d);
+  for(const o of IT){
+    ctx.beginPath();ctx.moveTo(o.q[0][0],o.q[0][1]);for(let i=1;i<o.q.length;i++)ctx.lineTo(o.q[i][0],o.q[i][1]);
+    if(o.t===0){ctx.closePath();if(o.f){ctx.fillStyle=o.f;ctx.fill()}if(o.s){ctx.strokeStyle=o.s;ctx.lineWidth=o.w;ctx.stroke()}}
+    else{ctx.strokeStyle=o.s;ctx.lineWidth=o.w;ctx.stroke()}
+  }
+  ctx.font='11px sans-serif';ctx.textBaseline='middle';
+  for(const t of texts){ctx.fillStyle=t[3];ctx.textAlign=t[4];ctx.fillText(t[2],t[0],t[1])}
+  for(const i of[G,U]){
+    for(const m of i.mk){
+      const k=m.k-base,j=k-n0;if(j<0||j>=N)continue;
+      const b=i.bars[k],x=xp(j),ub=U.bars[k],zc=uz((ub.o+ub.c)/2);
+      if(i===G){
+        if(m.t=='L'){const q=proj([x,gy(b.l),zc]);arrow(q[0],q[1]+6,true,'#3ccf9f','金買')}
+        else if(m.t=='S'){const q=proj([x,gy(b.h),zc]);arrow(q[0],q[1]-6,false,'#ef5b6b','金売')}
+        else{const q=proj([x,gy(m.p),zc]);dia(q[0],q[1],m.pl)}
+      }else{
+        if(m.t=='L'){const q=proj([x,0,uz(b.l)]);arrow(q[0],q[1]+6,true,'#5ec8ff','USD買')}
+        else if(m.t=='S'){const q=proj([x,0,uz(b.h)]);arrow(q[0],q[1]-6,false,'#ffa040','USD売')}
+        else{const q=proj([x,0,uz(m.p)]);dia(q[0],q[1],m.pl)}
+      }
+    }
+  }
+  ctx.textAlign='left';ctx.textBaseline='middle';ctx.font='bold 12px sans-serif';
+  let lx=12;for(const p of pk){ctx.fillStyle=CL[p];ctx.fillText('MA'+p,lx,16);lx+=46}
+  ctx.fillStyle='#8791a3';ctx.font='11px sans-serif';ctx.fillText('半透明の3D帯＝金とUSDJPYのMA（帯の高さ＝金、奥行き＝USDJPY）',lx+6,16);
+  const st=(i,nm)=>{const a=ma(i,7,i.cl.length-1),b=ma(i,21,i.cl.length-1),c=ma(i,50,i.cl.length-1);return nm+'：'+(a>b&&b>c?'買いのオーダー':a<b&&b<c?'売りのオーダー':'オーダー崩れ')};
+  ctx.font='bold 12px sans-serif';ctx.fillStyle='#e8c45a';ctx.fillText(st(G,'金 '+G.cur.c.toFixed(2)),12,36);ctx.fillStyle='#5ec8ff';ctx.fillText(st(U,'USDJPY '+U.cur.c.toFixed(3)),12,54);
+  ctx.fillStyle='#8791a3';ctx.font='11px sans-serif';ctx.fillText('立体足：面の色＝金（緑=陽・赤=陰）／縁と床＝USDJPY（青=陽・橙=陰）　ドラッグで回転・ホイールでズーム',12,H-12);
+  const fl=i=>i.pos?(i.pos.side=='L'?i.price-i.pos.entry:i.pos.entry-(i.price+sp(i)))*(i===G?U.price:1000):0,f=fl(G)+fl(U);
+  $('bal').textContent=yen(bal);$('eq').textContent=yen(bal+f);$('fl').textContent=yen(f,1);$('fl').style.color=f>0?'var(--up)':f<0?'var(--dn)':'';
+  $('tot').textContent=yen(tot,1);$('tot').style.color=tot>0?'var(--up)':tot<0?'var(--dn)':'';
+  $('wl').textContent=win+' - '+lose+(win+lose?'（'+Math.round(win/(win+lose)*100)+'%）':'');
+  const ps=(i,n)=>n+' '+(i.pos?(i.pos.side=='L'?'買 @':'売 @')+i.pos.entry.toFixed(i===G?2:3):'なし');
+  $('ps').textContent=ps(G,'金')+' ／ '+ps(U,'USD');
+  if(lastLog!==logs.length){lastLog=logs.length;
+    $('log').innerHTML='<span>価格は乱数の疑似相場です。USDJPY 0.01lot＝1,000ドル（1円の変動＝1,000円）、金 0.01lot＝1オンス →</span>'+logs.slice(-8).reverse().map(t=>'<span class="t" style="color:'+(t.jpy>=0?'var(--up)':'var(--dn)')+'">'+t.n+(t.s=='L'?'買':'売')+' '+yen(t.jpy,1)+'</span>').join('')}
+}
+function dia(x,y,pl){const c=pl>=0?'#e8c45a':'#8791a3';ctx.fillStyle=c;ctx.beginPath();ctx.moveTo(x,y-5);ctx.lineTo(x+5,y);ctx.lineTo(x,y+5);ctx.lineTo(x-5,y);ctx.closePath();ctx.fill();ctx.font='10px sans-serif';ctx.textAlign='center';ctx.textBaseline='bottom';ctx.fillText(yen(pl,1),x,y-7)}
+let last=performance.now();
+function loop(t){
+  const dt=Math.min(.1,(t-last)/1000);last=t;
+  if(!paused){acc+=dt;const ti=cfg.bs/20;let g=0;while(acc>=ti&&g++<200){tickAll();acc-=ti}}
+  ctx.fillStyle='#0d0f12';ctx.fillRect(0,0,W,H);draw();requestAnimationFrame(loop);
+}
+['bs','spg','spj'].forEach(id=>$(id).addEventListener('input',readCfg));
+$('pause').onclick=()=>{paused=!paused;$('pause').textContent=paused?'再開':'一時停止'};
+$('reset').onclick=init;
+const vr=()=>{yaw=-.6;pitch=.42;zoom=1};$('view').onclick=vr;cv.addEventListener('dblclick',vr);
+cv.addEventListener('pointerdown',e=>{drag={x:e.clientX,y:e.clientY};cv.setPointerCapture(e.pointerId)});
+cv.addEventListener('pointermove',e=>{if(!drag)return;yaw+=(e.clientX-drag.x)*.008;pitch=Math.max(-1.45,Math.min(1.45,pitch+(e.clientY-drag.y)*.008));drag={x:e.clientX,y:e.clientY}});
+const up=()=>{drag=null};cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);
+cv.addEventListener('wheel',e=>{e.preventDefault();zoom=Math.max(.5,Math.min(2.6,zoom*Math.exp(-e.deltaY*.001)))},{passive:false});
+addEventListener('resize',resize);
+resize();init();requestAnimationFrame(loop);
+</script>
+</body>
+</html>
