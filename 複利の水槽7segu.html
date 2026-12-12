@@ -18,6 +18,10 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
 #panel input{width:86px;box-sizing:border-box;padding:5px 7px;border:1px solid var(--line);border-radius:6px;background:transparent;color:var(--fg);font:inherit;font-size:13px;text-align:right}
 #panel input:focus-visible,#panel button:focus-visible{outline:2px solid #6fd6c8;outline-offset:1px}
 .row{display:flex;gap:8px;margin-top:4px}
+.tg{display:flex;align-items:center;gap:7px;font-size:11px;color:var(--mut);margin-bottom:9px;flex-wrap:wrap}
+#fsw{width:44px;height:24px;border-radius:12px;border:1px solid var(--line);background:#2a3a46;position:relative;cursor:pointer;padding:0;flex:none}
+#fsw::after{content:'';position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:50%;background:#e8f3f1;transition:transform .2s}
+#fsw[aria-checked=true]::after{transform:translateX(20px)}
 #panel button{flex:1;padding:7px 0;border:1px solid var(--line);border-radius:6px;background:transparent;color:var(--fg);font:inherit;font-size:12px;cursor:pointer}
 #panel button:hover{background:rgba(255,255,255,.08)}
 </style>
@@ -30,7 +34,7 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
   <label>年利（％）<input id="r" type="number" min="0" step="0.5" value="5"></label>
   <label>毎月積立（万円）<input id="m" type="number" min="0" value="0"></label>
   <label>速さ（年/秒）<input id="s" type="number" min="0.01" step="0.01" value="1"></label>
-  <label>手数料率（％）<input id="fee" type="number" min="0" max="100" step="1" value="20"></label>
+  <div class="tg"><span id="tl">NISA 1%</span><button id="fsw" role="switch" aria-checked="true" aria-label="口座の種類（手数料率）"></button><span id="tr">特定口座 20.13%</span></div>
   <label>初期ボール径（px）<input id="bsz" type="number" min="2" max="40" step="1" value="10"></label>
   <label>縮小する個数<input id="shrink" type="number" min="100" step="100" value="5000"></label>
   <label>1粒の価値（円）<input id="uv" type="number" min="1" step="1" value="100"></label>
@@ -45,7 +49,7 @@ let n=0,W,H,dpr,R,cap,cell,cols,rows,head,cfg={};
 const C=new Uint8Array(MAX);let count=0,ovf=0,beam=0,sensorY=200;
 let R0=2,LU=3,emitAcc=0,pg={rows:0},collected=0,yInt=0,lastYr=0,pendTax=0,pendK=0,crX=0,fall=[],cr={ph:-1,y:34,open:.5,held:[],t:0,tx:0},BIN={x0:0,x1:0,y0:60,y1:112};
 let amount,unit,years,tier,clock=0;
-function readCfg(){cfg.r=Math.max(0,+$('r').value/100);cfg.m=Math.max(0,+$('m').value*1e4);cfg.s=Math.max(.005,+$('s').value||1);cfg.fee=Math.min(100,Math.max(0,+$('fee').value||0))/100}
+function readCfg(){cfg.r=Math.max(0,+$('r').value/100);cfg.m=Math.max(0,+$('m').value*1e4);cfg.s=Math.max(.005,+$('s').value||1);cfg.fee=($('fsw').getAttribute('aria-checked')==='true'?20.13:1)/100}
 function setR(){R=Math.max(.9,R0*Math.pow(.5,(tier||0)/2))}
 function layoutPegs(){
   R=LU;layoutPegs2();
@@ -108,7 +112,7 @@ function plateHit(i){
       let vx=X[i]-PX[i],vy=Y[i]-PY[i];
       const vn=(vx+w*ry)*nx+(vy-w*rx)*ny;
       X[i]=qx+nx*m;Y[i]=qy+ny*m;
-      if(vn<0){const j=-1.9*vn;vx+=j*nx;vy+=j*ny;vx+=(Math.random()-.5)*.5;
+      if(vn<0){const j=-1.9*vn;if(j>3)chime(Math.min(.6,j/12));vx+=j*nx;vy+=j*ny;vx+=(Math.random()-.5)*.5;
         pg.pw[k]=Math.max(-.35,Math.min(.35,w-j*(rx*ny-ry*nx)*.0044));
         const q=vx*vx+vy*vy;if(q>36){const f=6/Math.sqrt(q);vx*=f;vy*=f}}
       PX[i]=X[i]-vx;PY[i]=Y[i]-vy;
@@ -129,6 +133,19 @@ function drawPlates(){
 }
 function rest(i){const s=Math.abs(Y[i]-PY[i])+Math.abs(X[i]-PX[i]);return(Y[i]>pg.y0&&s<.3)||(Y[i]>pg.binTop-R&&s<1.5)}
 function restN(){let c=0;for(let i=0;i<n;i++)if(rest(i))c++;return c}
+const COIN=[[[207,214,220],[150,158,166]],[[205,140,80],[140,92,50]],[[245,196,78],[184,140,36]],[[236,170,150],[176,112,96]]];
+function drawCoins(){
+  const c=COIN[((Math.round(Math.log10(unit))-2)%4+4)%4],r=R*.95;
+  for(let b=0;b<3;b++){
+    const k=.9+.1*b;
+    ctx.fillStyle='rgb('+(c[1][0]*k|0)+','+(c[1][1]*k|0)+','+(c[1][2]*k|0)+')';ctx.beginPath();
+    for(let i=b;i<n;i+=3){if(A[i]<1.6)continue;ctx.moveTo(X[i]+r,Y[i]);ctx.arc(X[i],Y[i],r,0,6.2832)}
+    ctx.fill();
+    if(R>2.2){ctx.fillStyle='rgb('+(c[0][0]*k|0)+','+(c[0][1]*k|0)+','+(c[0][2]*k|0)+')';ctx.beginPath();
+      for(let i=b;i<n;i+=3){if(A[i]<1.6)continue;ctx.moveTo(X[i]+r*.68,Y[i]);ctx.arc(X[i],Y[i],r*.68,0,6.2832)}
+      ctx.fill()}
+  }
+}
 function topY(x){let m=H-R;for(let i=0;i<n;i++){if(Math.abs(X[i]-x)<R*4&&Y[i]<m&&rest(i))m=Y[i]}return m}
 function pickX(){for(let t=0;t<30&&n;t++){const i=(Math.random()*n)|0;if(rest(i))return X[i]}return W/2}
 function binHit(i){
@@ -174,7 +191,7 @@ function drawCrane(){
   ctx.strokeStyle='rgba(200,214,220,.35)';ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(0,10);ctx.lineTo(W,10);ctx.stroke();
   ctx.strokeStyle='rgba(255,194,74,.75)';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(BIN.x0,BIN.y0);ctx.lineTo(BIN.x0,BIN.y1);ctx.lineTo(BIN.x1,BIN.y1);ctx.lineTo(BIN.x1,BIN.y0);ctx.stroke();
   ctx.fillStyle='#86a9ac';ctx.font='11px sans-serif';ctx.textAlign='center';ctx.textBaseline='alphabetic';
-  ctx.fillText('証券会社 手数料 '+Math.round(cfg.fee*100)+'%',(BIN.x0+BIN.x1)/2,BIN.y0-6);ctx.fillText(fmt(collected),(BIN.x0+BIN.x1)/2,BIN.y1+14);
+  ctx.fillText('証券会社 手数料 '+(+(cfg.fee*100).toFixed(2))+'%',(BIN.x0+BIN.x1)/2,BIN.y0-6);ctx.fillText(fmt(collected),(BIN.x0+BIN.x1)/2,BIN.y1+14);
   ctx.fillStyle='#ffc24a';
   for(const f of fall){ctx.globalAlpha=Math.max(0,f.a);ctx.beginPath();ctx.arc(f.x,f.y,R*.92,0,6.2832);ctx.fill()}
   ctx.globalAlpha=1;
@@ -192,7 +209,21 @@ function chime(){
   g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(.06,t+.005);g.gain.exponentialRampToValueAtTime(.0001,t+.35);
   o1.connect(g);o2.connect(g);g.connect(AC.destination);o1.start(t);o2.start(t);o1.stop(t+.4);o2.stop(t+.4);
 }
-$('snd').onclick=()=>{sndOn=!sndOn;if(sndOn&&!AC){try{AC=new(window.AudioContext||window.webkitAudioContext)()}catch(e){sndOn=false}}if(AC&&AC.state==='suspended')AC.resume();$('snd').textContent=sndOn?'音 ON':'音 OFF'};
+let sndUser=false;
+function chime(v){
+  if(!sndOn||!AC)return;const now=performance.now();if(now-lastSnd<45)return;lastSnd=now;
+  v=v==null?1:v;const t=AC.currentTime,f0=2200+Math.random()*1400,g=AC.createGain();
+  g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(.07*v,t+.003);g.gain.exponentialRampToValueAtTime(.0001,t+.5);g.connect(AC.destination);
+  [[1,1],[2.76,.5],[5.4,.25],[8.9,.12]].forEach(([r,a])=>{const o=AC.createOscillator(),h=AC.createGain();o.type='sine';o.frequency.value=f0*r*(1+(Math.random()-.5)*.01);h.gain.value=a;o.connect(h);h.connect(g);o.start(t);o.stop(t+.55)});
+  const t2=t+.06,g2=AC.createGain();g2.gain.setValueAtTime(0,t2);g2.gain.linearRampToValueAtTime(.05*v,t2+.003);g2.gain.exponentialRampToValueAtTime(.0001,t2+.45);g2.connect(AC.destination);
+  [[1.5,1],[3.1,.4]].forEach(([r,a])=>{const o=AC.createOscillator(),h=AC.createGain();o.type='sine';o.frequency.value=f0*r;h.gain.value=a;o.connect(h);h.connect(g2);o.start(t2);o.stop(t2+.5)});
+}
+const autoSnd=e=>{if(e.target.closest&&e.target.closest('#panel'))return;removeEventListener('pointerdown',autoSnd);if(!sndUser&&!sndOn)$('snd').onclick()};
+addEventListener('pointerdown',autoSnd);
+function paintFee(){const on=$('fsw').getAttribute('aria-checked')==='true';$('tl').style.color=on?'':'#ffc24a';$('tr').style.color=on?'#ffc24a':''}
+$('fsw').onclick=()=>{const on=$('fsw').getAttribute('aria-checked')==='true';$('fsw').setAttribute('aria-checked',on?'false':'true');readCfg();paintFee()};
+paintFee();
+$('snd').onclick=()=>{sndUser=true;sndOn=!sndOn;if(sndOn&&!AC){try{AC=new(window.AudioContext||window.webkitAudioContext)()}catch(e){sndOn=false}}if(AC&&AC.state==='suspended')AC.resume();$('snd').textContent=sndOn?'音 ON':'音 OFF'};
 $('bsz').addEventListener('change',()=>{resize()});
 $('shrink').addEventListener('change',()=>{cap=Math.max(10,+$('shrink').value||5000)});
 $('uv').addEventListener('change',()=>{reset()});
@@ -316,8 +347,8 @@ function draw(){
   const hue=(190+(tier+3*Math.round(Math.log10(unit)))*53)%360;
   const g=ctx.createLinearGradient(0,0,0,H);g.addColorStop(0,'hsla('+hue+',60%,12%,0)');g.addColorStop(1,'hsla('+hue+',60%,16%,.9)');
   ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
-  drawPlates();drawBins();const L=[46,54,62];
-  for(let b=0;b<3;b++){
+  drawPlates();drawBins();const L=[46,54,62];drawCoins();
+  for(let b=0;b<0;b++){
     ctx.fillStyle='hsl('+hue+',68%,'+L[b]+'%)';ctx.beginPath();
     for(let i=b;i<n;i+=3){if(A[i]<1.6)continue;ctx.moveTo(X[i]+R,Y[i]);ctx.arc(X[i],Y[i],R*.92,0,6.2832)}
     ctx.fill();
@@ -343,7 +374,7 @@ function loop(t){
 let idleT;
 function wake(){const p=$('panel');p.classList.remove('idle');clearTimeout(idleT);idleT=setTimeout(()=>{if(!p.contains(document.activeElement))p.classList.add('idle')},4000)}
 ['pointermove','pointerdown','keydown'].forEach(e=>addEventListener(e,wake));
-['r','m','s','fee'].forEach(id=>$(id).addEventListener('input',readCfg));
+['r','m','s'].forEach(id=>$(id).addEventListener('input',readCfg));
 $('reset').onclick=reset;
 $('fs').onclick=()=>{try{document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen()}catch(e){}};
 addEventListener('resize',resize);
